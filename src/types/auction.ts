@@ -182,9 +182,19 @@ export interface TournamentResult {
   awards: TournamentAward[];
 }
 
+export type RoomVisibility = 'public' | 'private';
+export type RoomStatus = 'lobby' | 'live' | 'completed';
+
 export interface AuctionRoom {
   code: string;
+  roomCode: string;
   host: string;
+  hostName: string;
+  mode: AuctionMode;
+  visibility: RoomVisibility;
+  status: RoomStatus;
+  playerCount: number;
+  takenTeams?: FranchiseId[];
   createdAt: number;
   stage: RoomStage;
   config: RoomConfig;
@@ -232,6 +242,7 @@ export interface FranchiseMeta {
   color: string;
   secondaryColor: string;
   miniPurse2027: number; // exact IPL 2027 post-retention purse in Cr
+  miniSquadCount2027: number; // official IPL 2027 retained squad count
   titles: number;
   city: string;
 }

@@ -8,11 +8,22 @@ import {
   Timer,
   ArrowRightLeft,
   Users,
+  Globe,
 } from 'lucide-react';
 import { FRANCHISES, MEGA_PURSE } from '../../data/franchises';
 import { FranchiseLogo } from '../FranchiseLogo';
-import { claimTeam, startRoomAuction, updateRoomConfig } from '../../lib/database';
-import { AuctionMode, AuctionRoom, FranchiseId, Player } from '../../types/auction';
+import {
+  claimTeam,
+  startRoomAuction,
+  updateRoomConfig,
+  updateRoomVisibility,
+} from '../../lib/database';
+import {
+  AuctionMode,
+  AuctionRoom,
+  FranchiseId,
+  Player,
+} from '../../types/auction';
 
 interface LobbyViewProps {
   room: AuctionRoom;
@@ -40,11 +51,19 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   const claimedCount = FRANCHISES.filter((f) => Boolean(room.teams?.[f.id]?.owner)).length;
   const myTeam = FRANCHISES.find((f) => room.teams?.[f.id]?.owner === username)?.id;
+  const roomVisibility = room.visibility ?? 'public';
 
   const handleCopyInvite = () => {
-    navigator.clipboard.writeText(window.location.href);
+    const inviteUrl = `${window.location.origin}/?join=${room.code}`;
+    navigator.clipboard.writeText(inviteUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleToggleVisibility = async () => {
+    if (!isHost) return;
+    const next = roomVisibility === 'public' ? 'private' : 'public';
+    await updateRoomVisibility(room.code, next);
   };
 
   const handleClaim = async (teamId: FranchiseId) => {
@@ -75,10 +94,35 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       {/* Top Room Header */}
       <div className="glass-card gold-glow flex flex-col justify-between gap-4 rounded-2xl p-6 sm:flex-row sm:items-center">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="rounded-md bg-amber-500/20 px-2.5 py-1 font-broadcast text-lg font-bold tracking-widest text-amber-300 border border-amber-500/40">
               ROOM #{room.code}
             </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider border ${
+                roomVisibility === 'public'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {roomVisibility === 'public' ? (
+                <>
+                  <Globe className="h-3 w-3" /> PUBLIC
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" /> PRIVATE
+                </>
+              )}
+            </span>
+            {isHost && (
+              <button
+                onClick={handleToggleVisibility}
+                className="rounded-lg border border-[#1E293B] bg-[#0B1120] px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-amber-500/40 hover:text-white"
+              >
+                Switch to {roomVisibility === 'public' ? 'Private' : 'Public'}
+              </button>
+            )}
             <span className="text-xs text-slate-400">
               Host: <strong className="text-white">{room.host}</strong>
             </span>

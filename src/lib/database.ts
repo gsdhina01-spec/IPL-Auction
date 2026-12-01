@@ -25,6 +25,7 @@ import {
   Player,
   RoomConfig,
   RoomTeamState,
+  RoomVisibility,
   SquadPlayer,
   TournamentResult,
   TradeOffer,
@@ -182,10 +183,12 @@ export async function recordAuctionResult(
 
 export async function createRoom(
   hostUsername: string,
-  config: RoomConfig
+  config: RoomConfig,
+  visibility: RoomVisibility = 'public'
 ): Promise<string> {
   const database = requireDb();
   const code = generateRoomCode();
+  const cleanHost = hostUsername.trim();
 
   const teams = {} as Record<FranchiseId, RoomTeamState>;
   for (const f of FRANCHISES) {
@@ -199,7 +202,14 @@ export async function createRoom(
 
   const room: AuctionRoom = {
     code,
-    host: hostUsername.trim(),
+    roomCode: code,
+    host: cleanHost,
+    hostName: cleanHost,
+    mode: config.mode,
+    visibility,
+    status: 'lobby',
+    playerCount: 0,
+    takenTeams: [],
     createdAt: Date.now(),
     stage: 'lobby',
     config,
@@ -209,6 +219,35 @@ export async function createRoom(
 
   await set(ref(database, `rooms/${code}`), room);
   return code;
+}
+
+const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+
+export function subscribePublicRooms(
+  callback: (rooms: AuctionRoom[]) => void
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    callback([]);
+    return () => {};
+  }
+  const roomsRef = ref(db, 'rooms');
+  return onValue(roomsRef, (snap) => {
+    if (!snap.exists()) {
+      callback([]);
+      return;
+    }
+    const now = Date.now();
+    const val = snap.val() as Record<string, AuctionRoom>;
+    const list = Object.values(val)
+      .filter((r) => {
+        if (!r || r.visibility !== 'public') return false;
+        if (r.status === 'completed' || r.stage === 'results') return false;
+        if (now - (r.createdAt ?? 0) > THREE_HOURS_MS) return false;
+        return true;
+      })
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+    callback(list);
+  });
 }
 
 export async function checkRoomExists(code: string): Promise<boolean> {
@@ -241,35 +280,39 @@ export async function claimTeam(
   username: string
 ): Promise<{ ok: boolean; error?: string }> {
   const database = requireDb();
-  const teamsRef = ref(database, `rooms/${code.toUpperCase()}/teams`);
+  const upperCode = code.toUpperCase();
+  const roomRef = ref(database, `rooms/${upperCode}`);
   let result: { ok: boolean; error?: string } = { ok: true };
 
-  await runTransaction(
-    teamsRef,
-    (teams: Record<FranchiseId, RoomTeamState> | null) => {
-      if (!teams) return teams;
-      const target = teams[teamId];
-      if (target?.owner && target.owner !== username) {
-        result = { ok: false, error: `${teamId} is already claimed by ${target.owner}` };
-        return; // abort
-      }
-
-      // Release any previously claimed team by this user
-      for (const f of FRANCHISES) {
-        if (teams[f.id]?.owner === username && f.id !== teamId) {
-          teams[f.id].owner = null;
-        }
-      }
-
-      if (target?.owner === username) {
-        // Toggle release if clicking own team
-        teams[teamId].owner = null;
-      } else {
-        teams[teamId].owner = username;
-      }
-      return teams;
+  await runTransaction(roomRef, (room: AuctionRoom | null) => {
+    if (!room || !room.teams) return room;
+    const teams = room.teams;
+    const target = teams[teamId];
+    if (target?.owner && target.owner !== username) {
+      result = { ok: false, error: `${teamId} is already claimed by ${target.owner}` };
+      return; // abort
     }
-  );
+
+    // Release any previously claimed team by this user
+    for (const f of FRANCHISES) {
+      if (teams[f.id]?.owner === username && f.id !== teamId) {
+        teams[f.id].owner = null;
+      }
+    }
+
+    if (target?.owner === username) {
+      teams[teamId].owner = null;
+    } else {
+      teams[teamId].owner = username;
+    }
+
+    const takenTeams = FRANCHISES.filter((f) => Boolean(teams[f.id]?.owner)).map(
+      (f) => f.id
+    );
+    room.takenTeams = takenTeams;
+    room.playerCount = takenTeams.length;
+    return room;
+  });
 
   return result;
 }
@@ -279,7 +322,21 @@ export async function updateRoomConfig(
   config: RoomConfig
 ): Promise<void> {
   const database = requireDb();
-  await set(ref(database, `rooms/${code.toUpperCase()}/config`), config);
+  await update(ref(database, `rooms/${code.toUpperCase()}`), {
+    config,
+    mode: config.mode,
+  });
+}
+
+export async function updateRoomVisibility(
+  code: string,
+  visibility: RoomVisibility
+): Promise<void> {
+  const database = requireDb();
+  await set(
+    ref(database, `rooms/${code.toUpperCase()}/visibility`),
+    visibility
+  );
 }
 
 // ==========================================
@@ -432,6 +489,8 @@ export async function startRoomAuction(
   if (mode === 'mega_retention') {
     await update(ref(database, `rooms/${code}`), {
       stage: 'retention',
+      status: 'live',
+      mode,
       retentionEndsAt: Date.now() + 90_000,
       teams: updatedTeams,
       poolOrder: [],
@@ -461,6 +520,8 @@ export async function startRoomAuction(
 
   await update(ref(database, `rooms/${code}`), {
     stage: 'auction',
+    status: 'live',
+    mode,
     teams: updatedTeams,
     poolOrder,
     currentLot: firstPlayer ? buildLot(0, firstPlayer, bidTimerSec) : null,
@@ -880,6 +941,7 @@ export async function saveTournamentResult(
   await update(ref(database, `rooms/${code.toUpperCase()}`), {
     tournamentResult: result,
     resultsFinalized: true,
+    status: 'completed',
   });
 }
 

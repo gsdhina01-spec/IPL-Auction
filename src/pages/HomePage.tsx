@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Trophy,
   PlusCircle,
@@ -11,13 +11,27 @@ import {
   Timer,
   ArrowRightLeft,
   AlertTriangle,
+  Globe,
+  Lock,
+  Radio,
+  Eye,
 } from 'lucide-react';
 import { FRANCHISES } from '../data/franchises';
 import { FranchiseLogo } from '../components/FranchiseLogo';
 import { BestTeamModal } from '../components/BestTeamModal';
-import { checkRoomExists, createRoom } from '../lib/database';
+import {
+  checkRoomExists,
+  createRoom,
+  subscribePublicRooms,
+} from '../lib/database';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { AuctionMode, UserProfile } from '../types/auction';
+import {
+  AuctionMode,
+  AuctionRoom,
+  FranchiseId,
+  RoomVisibility,
+  UserProfile,
+} from '../types/auction';
 
 interface HomePageProps {
   username: string;
@@ -57,15 +71,26 @@ const MODE_OPTIONS: {
   },
 ];
 
+const MODE_LABELS: Record<AuctionMode, string> = {
+  mega_fresh: 'Mega 2027 Fresh',
+  mega_retention: 'Mega 2027 Retention',
+  mini_2027: 'Mini Auction 2027',
+  legends: 'All-Time Legends',
+};
+
 export const HomePage: React.FC<HomePageProps> = ({
   username,
   onSaveUsername,
   profiles,
 }) => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const inviteParam = (searchParams.get('join') || '').trim().toUpperCase();
+
   const [nameInput, setNameInput] = useState(username);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(inviteParam);
   const [mode, setMode] = useState<AuctionMode>('mega_retention');
+  const [visibility, setVisibility] = useState<RoomVisibility>('public');
   const [bidTimerSec, setBidTimerSec] = useState(12);
   const [tradeTimerMin, setTradeTimerMin] = useState(3);
   const [loading, setLoading] = useState(false);
@@ -73,6 +98,20 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [selectedProfile, setSelectedProfile] = useState<UserProfile | null>(
     null
   );
+  const [publicRooms, setPublicRooms] = useState<AuctionRoom[]>([]);
+
+  // Subscribe to real-time Live Public War Rooms
+  useEffect(() => {
+    const unsub = subscribePublicRooms(setPublicRooms);
+    return () => unsub();
+  }, []);
+
+  // Auto-join if ?join=ROOMCODE is present and username is already saved
+  useEffect(() => {
+    if (inviteParam && inviteParam.length === 6 && username) {
+      navigate(`/room/${inviteParam}`, { replace: true });
+    }
+  }, [inviteParam, username, navigate]);
 
   const ensureUsername = (): string | null => {
     const clean = nameInput.trim();
@@ -96,11 +135,15 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
     setLoading(true);
     try {
-      const code = await createRoom(user, {
-        mode,
-        bidTimerSec,
-        tradeTimerMin,
-      });
+      const code = await createRoom(
+        user,
+        {
+          mode,
+          bidTimerSec,
+          tradeTimerMin,
+        },
+        visibility
+      );
       navigate(`/room/${code}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create room');
@@ -109,12 +152,11 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
-  const handleJoinRoom = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleJoinByCode = async (targetCode: string) => {
     setError('');
     const user = ensureUsername();
     if (!user) return;
-    const code = joinCode.trim().toUpperCase();
+    const code = targetCode.trim().toUpperCase();
     if (code.length !== 6) {
       setError('Room code must be 6 characters.');
       return;
@@ -140,6 +182,41 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await handleJoinByCode(joinCode);
+  };
+
+  // Dynamic Franchise Purse Preview metadata reacting to `mode`
+  const pursePreviewMeta = useMemo(() => {
+    switch (mode) {
+      case 'mega_fresh':
+        return {
+          heading: 'IPL 2027 FRANCHISES & STARTING PURSES',
+          subtitle:
+            'Fresh Mega Auction • Equal ₹120.00 Cr purse & empty squads (0/25)',
+        };
+      case 'mega_retention':
+        return {
+          heading: 'IPL 2027 FRANCHISES & RETENTION CAP',
+          subtitle:
+            'Up to 6 retentions (₹18/14/11/18/14/4 Cr slabs) deducted from ₹120.00 Cr',
+        };
+      case 'mini_2027':
+        return {
+          heading: 'IPL 2027 FRANCHISES & POST-RETENTION PURSES',
+          subtitle:
+            'Official IPL 2027 Mini Auction remaining purses & open squad slots',
+        };
+      case 'legends':
+        return {
+          heading: 'ALL-TIME LEGENDS FRANCHISES & PURSES',
+          subtitle:
+            'Prime-era IPL icons pool • Equal ₹120.00 Cr purse & empty squads',
+        };
+    }
+  }, [mode]);
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-8">
       {!isFirebaseConfigured && (
@@ -160,11 +237,21 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       )}
 
+      {inviteParam && !username && (
+        <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs sm:text-sm text-emerald-200">
+          <Sparkles className="h-5 w-5 shrink-0 text-emerald-400" />
+          <span>
+            You were invited to Room <strong>#{inviteParam}</strong>! Enter your
+            Manager Username below and tap <strong>Join</strong>.
+          </span>
+        </div>
+      )}
+
       {/* Hero + Manager Identity + Room Actions */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Create & Join */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="glass-card gold-glow rounded-2xl p-6 sm:p-7">
+          <div className="glass-card gold-glow rounded-2xl p-5 sm:p-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-amber-300">
                 <Sparkles className="h-3.5 w-3.5" /> Live Multiplayer IPL 2027
@@ -233,8 +320,41 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
 
+            {/* Public vs Private Visibility Toggle */}
+            <div className="mt-5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Room Visibility
+              </label>
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1E293B] bg-[#0B1120] p-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibility('public')}
+                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${
+                    visibility === 'public'
+                      ? 'bg-emerald-500 text-[#0B1120] shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5 shrink-0" />
+                  <span>Public Room</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibility('private')}
+                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${
+                    visibility === 'private'
+                      ? 'bg-amber-500 text-[#0B1120] shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Private (Invite / Code Only)</span>
+                </button>
+              </div>
+            </div>
+
             {/* Timers */}
-            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-[#1E293B] bg-[#0B1120]/70 p-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-300">
@@ -286,13 +406,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               <button
                 onClick={handleCreateRoom}
                 disabled={loading}
-                className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 px-5 py-3.5 text-sm font-extrabold text-[#0B1120] shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-50"
+                className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 px-5 py-3 text-sm font-extrabold text-[#0B1120] shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-50"
               >
                 <PlusCircle className="h-4 w-4 stroke-[2.5]" />
                 Create 6-Char Room
               </button>
 
-              <form onSubmit={handleJoinRoom} className="flex gap-2">
+              <form onSubmit={handleJoinSubmit} className="flex gap-2">
                 <input
                   type="text"
                   maxLength={6}
@@ -302,12 +422,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                     setError('');
                   }}
                   placeholder="CODE (e.g. WAR7X2)"
-                  className="w-full rounded-xl border border-[#1E293B] bg-[#0B1120] px-3 py-3 text-center font-broadcast text-base font-bold uppercase tracking-widest text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                  className="w-full min-h-[48px] rounded-xl border border-[#1E293B] bg-[#0B1120] px-3 py-3 text-center font-broadcast text-base font-bold uppercase tracking-widest text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
+                  className="flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
                 >
                   <LogIn className="h-4 w-4" />
                   Join
@@ -319,7 +439,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         {/* Right: GC Hall of Fame */}
         <div className="lg:col-span-5">
-          <div className="glass-card flex h-full flex-col rounded-2xl p-6">
+          <div className="glass-card flex h-full flex-col rounded-2xl p-5 sm:p-6">
             <div className="flex items-center justify-between border-b border-[#1E293B] pb-4">
               <div>
                 <h2 className="flex items-center gap-2 font-broadcast text-2xl font-bold text-white">
@@ -336,7 +456,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </span>
             </div>
 
-            <div className="mt-4 flex-1 space-y-2.5 overflow-y-auto max-h-[430px] pr-1">
+            <div className="mt-4 flex-1 space-y-2.5 overflow-y-auto max-h-[460px] pr-1">
               {profiles.length === 0 ? (
                 <div className="flex h-56 flex-col items-center justify-center rounded-xl border border-dashed border-[#1E293B] bg-[#0B1120]/50 p-6 text-center">
                   <Trophy className="h-9 w-9 text-slate-600 mb-2" />
@@ -412,40 +532,167 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </div>
 
-      {/* 10 IPL Franchises 2027 Post-Retention Purse Showcase */}
-      <div className="glass-card rounded-2xl p-6">
+      {/* Live Public War Rooms Feed */}
+      <div className="glass-card rounded-2xl p-5 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 font-broadcast text-xl font-bold tracking-wide text-white sm:text-2xl">
+              <Radio className="h-5 w-5 text-emerald-400 animate-pulse" />
+              LIVE PUBLIC WAR ROOMS — TAP TO JOIN
+            </h2>
+            <p className="text-xs text-slate-400">
+              Active public lobbies &amp; live auctions from the last 3 hours •
+              Private rooms stay hidden
+            </p>
+          </div>
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300">
+            {publicRooms.length} Open
+          </span>
+        </div>
+
+        {publicRooms.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#1E293B] bg-[#0B1120]/50 p-6 text-center text-xs text-slate-400">
+            No live public war rooms right now. Create a Public Room above to
+            appear here!
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {publicRooms.map((r) => {
+              const takenSet = new Set<FranchiseId>(
+                r.takenTeams ??
+                  FRANCHISES.filter((f) => Boolean(r.teams?.[f.id]?.owner)).map(
+                    (f) => f.id
+                  )
+              );
+              const claimedCount = r.playerCount ?? takenSet.size;
+              const isFullOrLive = claimedCount >= 10 || r.status === 'live';
+              const rMode = r.mode ?? r.config?.mode ?? 'mega_retention';
+
+              return (
+                <div
+                  key={r.code}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-[#1E293B] bg-[#0B1120]/85 p-4 transition hover:border-amber-500/40"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-amber-500/20 px-2 py-0.5 font-broadcast text-base font-bold tracking-widest text-amber-300 border border-amber-500/30">
+                          #{r.roomCode ?? r.code}
+                        </span>
+                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                          {MODE_LABELS[rMode]}
+                        </span>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            r.status === 'live'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {r.status === 'live' ? 'LIVE' : 'LOBBY'}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-xs text-slate-300">
+                        Host: <strong className="text-white">{r.hostName ?? r.host}</strong>{' '}
+                        •{' '}
+                        <span className="text-amber-400 font-semibold">
+                          {claimedCount}/10 Franchises Claimed
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handleJoinByCode(r.code)}
+                      disabled={loading}
+                      className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                        isFullOrLive
+                          ? 'border border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                          : 'bg-amber-500 text-[#0B1120] hover:bg-amber-400'
+                      }`}
+                    >
+                      {isFullOrLive ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5" /> Spectate
+                        </>
+                      ) : (
+                        <>
+                          <LogIn className="h-3.5 w-3.5" /> Join Room
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* 10 Franchise Mini-Badges */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {FRANCHISES.map((f) => {
+                      const isTaken = takenSet.has(f.id);
+                      return (
+                        <span
+                          key={f.id}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold border ${
+                            isTaken
+                              ? 'border-slate-700 bg-slate-800/80 text-slate-500 line-through'
+                              : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          }`}
+                        >
+                          {f.id}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Dynamic 10 IPL Franchises Purse Preview Card */}
+      <div className="glass-card rounded-2xl p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-broadcast text-xl font-bold tracking-wide text-white">
-              IPL 2027 FRANCHISES &amp; POST-RETENTION PURSES
+              {pursePreviewMeta.heading}
             </h2>
-            <p className="text-xs text-slate-400">
-              Official Mini Auction 2027 remaining purses • Mega modes start at ₹120.00 Cr
-            </p>
+            <p className="text-xs text-slate-400">{pursePreviewMeta.subtitle}</p>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
-          {FRANCHISES.map((f) => (
-            <div
-              key={f.id}
-              className="flex items-center gap-3 rounded-xl border border-[#1E293B] bg-[#0B1120]/80 p-3 transition hover:border-slate-600"
-              style={{ borderLeftWidth: '3px', borderLeftColor: f.color }}
-            >
-              <FranchiseLogo id={f.id} size={38} />
-              <div className="min-w-0">
-                <div className="font-broadcast text-base font-bold text-white leading-tight">
-                  {f.id}
-                </div>
-                <div className="truncate text-[11px] text-slate-400">
-                  {f.shortName}
-                </div>
-                <div className="mt-0.5 text-xs font-bold text-amber-400">
-                  ₹{f.miniPurse2027.toFixed(2)} Cr
+          {FRANCHISES.map((f) => {
+            const purseLine =
+              mode === 'mini_2027'
+                ? `₹${f.miniPurse2027.toFixed(2)} Cr • ${f.miniSquadCount2027}/25`
+                : mode === 'mega_retention'
+                ? '₹120.00 Cr (Pre-Retain)'
+                : '₹120.00 Cr';
+
+            const subLine =
+              mode === 'mega_fresh' || mode === 'legends'
+                ? '0/25 Squad'
+                : f.shortName;
+
+            return (
+              <div
+                key={f.id}
+                className="flex items-center gap-3 rounded-xl border border-[#1E293B] bg-[#0B1120]/80 p-3 transition hover:border-slate-600"
+                style={{ borderLeftWidth: '3px', borderLeftColor: f.color }}
+              >
+                <FranchiseLogo id={f.id} size={38} />
+                <div className="min-w-0">
+                  <div className="font-broadcast text-base font-bold text-white leading-tight">
+                    {f.id}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-400">
+                    {subLine}
+                  </div>
+                  <div className="mt-0.5 text-xs font-bold text-amber-400 leading-tight">
+                    {purseLine}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
