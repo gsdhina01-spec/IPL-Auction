@@ -18,6 +18,7 @@ import {
 } from '../../data/franchises';
 import { FranchiseLogo } from '../FranchiseLogo';
 import {
+  getPlayerSetName,
   placeBid,
   resolveCurrentLot,
   skipToTradeWindow,
@@ -153,9 +154,12 @@ export const AuctionStageView: React.FC<AuctionStageViewProps> = ({
     <div className="space-y-6">
       {/* Top Broadcast Ticker */}
       <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-md bg-amber-500/20 px-2.5 py-1 font-broadcast text-sm font-bold text-amber-300 border border-amber-500/30">
             LOT #{lot.playerIndex + 1} / {room.poolOrder?.length ?? 0}
+          </span>
+          <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-sky-300">
+            SET: {getPlayerSetName(currentPlayer)}
           </span>
           <span className="text-xs font-medium text-slate-400">
             Room #{room.code} •{' '}

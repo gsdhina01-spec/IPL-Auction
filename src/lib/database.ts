@@ -286,16 +286,91 @@ export async function updateRoomConfig(
 // START AUCTION & RETENTION STAGE
 // ==========================================
 
+function fisherYatesShuffle<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+const SPINNER_NAMES = new Set([
+  'Noor Ahmad',
+  'Varun Chakaravarthy',
+  'Kuldeep Yadav',
+  'Yuzvendra Chahal',
+  'Ravi Bishnoi',
+  'Rashid Khan',
+  'Wanindu Hasaranga',
+  'Amit Mishra',
+  'Digvesh Rathi',
+  'Suyash Sharma',
+]);
+
+export function isSpinnerBowler(player: Player): boolean {
+  if (player.role !== 'BOWL') return false;
+  if (SPINNER_NAMES.has(player.name)) return true;
+  const text = `${player.stats?.specialty ?? ''} ${player.era ?? ''}`.toLowerCase();
+  return /spin|leg|googly|wrong-un|mystery|wrist|carrom|chinaman/.test(text);
+}
+
+export type AuctionSetName =
+  | 'Marquee'
+  | 'Capped Batters'
+  | 'Capped All-Rounders'
+  | 'Capped Wicketkeepers'
+  | 'Capped Fast Bowlers'
+  | 'Capped Spinners'
+  | 'Uncapped';
+
+export function getPlayerSetName(player: Player): AuctionSetName {
+  if (player.isUncapped) return 'Uncapped';
+  if (player.rating >= 90 || (player.pool === 'mini2027' && player.rating >= 87)) {
+    return 'Marquee';
+  }
+  if (player.role === 'BAT') return 'Capped Batters';
+  if (player.role === 'AR') return 'Capped All-Rounders';
+  if (player.role === 'WK') return 'Capped Wicketkeepers';
+  if (player.role === 'BOWL') {
+    return isSpinnerBowler(player) ? 'Capped Spinners' : 'Capped Fast Bowlers';
+  }
+  return 'Capped Batters';
+}
+
+const SET_SEQUENCE: AuctionSetName[] = [
+  'Marquee',
+  'Capped Batters',
+  'Capped All-Rounders',
+  'Capped Wicketkeepers',
+  'Capped Fast Bowlers',
+  'Capped Spinners',
+  'Uncapped',
+];
+
 function orderPool(players: Player[]): string[] {
-  // Sort by rating descending with slight shuffle within tiers for excitement
-  return [...players]
-    .sort((a, b) => {
-      const tierA = Math.floor(a.rating / 4);
-      const tierB = Math.floor(b.rating / 4);
-      if (tierB !== tierA) return tierB - tierA;
-      return Math.random() - 0.5;
-    })
-    .map((p) => p.id);
+  const buckets: Record<AuctionSetName, Player[]> = {
+    Marquee: [],
+    'Capped Batters': [],
+    'Capped All-Rounders': [],
+    'Capped Wicketkeepers': [],
+    'Capped Fast Bowlers': [],
+    'Capped Spinners': [],
+    Uncapped: [],
+  };
+
+  for (const p of players) {
+    buckets[getPlayerSetName(p)].push(p);
+  }
+
+  const orderedIds: string[] = [];
+  for (const setName of SET_SEQUENCE) {
+    const shuffled = fisherYatesShuffle(buckets[setName]);
+    for (const p of shuffled) {
+      orderedIds.push(p.id);
+    }
+  }
+  return orderedIds;
 }
 
 function buildLot(
