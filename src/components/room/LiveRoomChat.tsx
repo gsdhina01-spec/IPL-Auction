@@ -156,7 +156,7 @@ export const LiveRoomChat: React.FC<LiveRoomChatProps> = ({
           )}
         </button>
       ) : (
-        <div className="glass-card gold-glow flex h-[480px] w-[340px] sm:w-[390px] flex-col overflow-hidden rounded-2xl shadow-2xl">
+        <div className="glass-card gold-glow flex h-[72vh] max-h-[480px] w-[calc(100vw-2rem)] sm:w-[390px] flex-col overflow-hidden rounded-2xl shadow-2xl">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[#1E293B] bg-[#0B1120]/90 px-4 py-3">
             <div className="flex items-center gap-2">

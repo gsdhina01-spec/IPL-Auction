@@ -25,7 +25,7 @@ export const BestTeamModal: React.FC<BestTeamModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="glass-card gold-glow w-full max-w-2xl rounded-2xl p-6 shadow-2xl"
+        className="glass-card gold-glow w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-4 sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#1E293B] pb-4">

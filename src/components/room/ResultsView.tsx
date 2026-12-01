@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
+  ClipboardCheck,
   Crown,
   Flame,
   Home,
@@ -19,6 +20,7 @@ import {
   TournamentAward,
 } from '../../types/auction';
 import { Playing12Builder } from './Playing12Builder';
+import { SquadReportCardView } from './SquadReportCardView';
 
 interface ResultsViewProps {
   room: AuctionRoom;
@@ -67,6 +69,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
   players,
 }) => {
   const recordedRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<'tournament' | 'report'>('tournament');
   const result = room.tournamentResult;
 
   // Automatically record participating manager's portfolio in Firebase profiles/
@@ -100,14 +103,55 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
     });
   }, [result, username, room.code, room.config.mode]);
 
+  const tabBar = (
+    <div className="mb-5 grid grid-cols-2 gap-2 rounded-2xl border border-[#1E293B] bg-[#131C31]/90 p-1.5 sm:inline-flex">
+      <button
+        onClick={() => setActiveTab('tournament')}
+        className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition ${
+          activeTab === 'tournament'
+            ? 'bg-amber-500 text-[#0B1120] shadow-md'
+            : 'text-slate-300 hover:text-white'
+        }`}
+      >
+        <Trophy className="h-4 w-4 shrink-0" />
+        <span className="truncate">
+          {result ? 'Championship Ceremony' : 'Playing 12 & Sim'}
+        </span>
+      </button>
+      <button
+        onClick={() => setActiveTab('report')}
+        className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition ${
+          activeTab === 'report'
+            ? 'bg-amber-500 text-[#0B1120] shadow-md'
+            : 'text-slate-300 hover:text-white'
+        }`}
+      >
+        <ClipboardCheck className="h-4 w-4 shrink-0" />
+        <span className="truncate">Squad Report Card</span>
+      </button>
+    </div>
+  );
+
+  if (activeTab === 'report') {
+    return (
+      <div>
+        {tabBar}
+        <SquadReportCardView room={room} />
+      </div>
+    );
+  }
+
   if (!result) {
     return (
-      <Playing12Builder
-        room={room}
-        myTeamId={myTeamId}
-        isHost={isHost}
-        players={players}
-      />
+      <div>
+        {tabBar}
+        <Playing12Builder
+          room={room}
+          myTeamId={myTeamId}
+          isHost={isHost}
+          players={players}
+        />
+      </div>
     );
   }
 
@@ -117,6 +161,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {tabBar}
       {/* 1. Olympic-style Gold / Silver / Bronze Championship Podium */}
       <div className="glass-card gold-glow rounded-2xl p-6 sm:p-8">
         <div className="text-center">

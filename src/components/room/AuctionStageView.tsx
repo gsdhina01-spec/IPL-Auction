@@ -284,7 +284,7 @@ export const AuctionStageView: React.FC<AuctionStageViewProps> = ({
                   )}
                 </div>
 
-                <h2 className="font-broadcast text-4xl font-bold tracking-wide text-white sm:text-5xl">
+                <h2 className="font-broadcast text-3xl font-bold tracking-wide text-white sm:text-5xl break-words">
                   {currentPlayer.name}
                 </h2>
 

@@ -52,7 +52,7 @@ export function App() {
 
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col">
+      <div className="min-h-screen w-full overflow-x-hidden bg-[#0B1120] text-slate-100 flex flex-col">
         <Navbar username={username} onChangeUsername={handleChangeUsername} />
         <main className="flex-1">
           <Routes>

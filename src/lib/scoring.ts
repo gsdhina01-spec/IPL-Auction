@@ -233,3 +233,179 @@ export function generateAuctioneerShortNote(
     timestamp: Date.now(),
   };
 }
+
+export type ReportGrade = 'S' | 'A' | 'B' | 'C';
+
+export interface SquadReportCard {
+  overallRating: number; // 0 - 100
+  grades: {
+    battingPower: ReportGrade;
+    bowlingAttack: ReportGrade;
+    allRoundBalance: ReportGrade;
+    benchDepth: ReportGrade;
+  };
+  paceCount: number;
+  spinCount: number;
+  overseasCount: number;
+  bestValueSteal: {
+    name: string;
+    role: Player['role'];
+    rating: number;
+    boughtFor: number;
+    ratio: number;
+  } | null;
+  biggestOverpay: {
+    name: string;
+    role: Player['role'];
+    rating: number;
+    boughtFor: number;
+  } | null;
+}
+
+function scoreToGrade(score: number): ReportGrade {
+  if (score >= 88) return 'S';
+  if (score >= 76) return 'A';
+  if (score >= 62) return 'B';
+  return 'C';
+}
+
+function isSpinPlayer(p: SquadPlayer): boolean {
+  const text = `${p.stats?.specialty ?? ''} ${p.era ?? ''} ${p.name}`.toLowerCase();
+  return /spin|leg|googly|wrong-un|mystery|wrist|carrom|chinaman|noor|varun|kuldeep|chahal|bishnoi|rashid|hasaranga|mishra|rathi|suyash|narine|axar|jadeja|sundar|ashwin/.test(
+    text
+  );
+}
+
+/**
+ * Evaluates an entire franchise squad post-auction for the Squad Rating & Report Card view.
+ */
+export function evaluateSquadReportCard(
+  squad: SquadPlayer[],
+  remainingPurse: number
+): SquadReportCard {
+  if (squad.length === 0) {
+    return {
+      overallRating: 0,
+      grades: {
+        battingPower: 'C',
+        bowlingAttack: 'C',
+        allRoundBalance: 'C',
+        benchDepth: 'C',
+      },
+      paceCount: 0,
+      spinCount: 0,
+      overseasCount: 0,
+      bestValueSteal: null,
+      biggestOverpay: null,
+    };
+  }
+
+  const sorted = [...squad].sort((a, b) => b.rating - a.rating);
+  const top12 = sorted.slice(0, 12);
+  const top12Avg =
+    top12.reduce((sum, p) => sum + p.rating, 0) / Math.max(1, top12.length);
+
+  const batters = sorted.filter(
+    (p) => p.role === 'BAT' || p.role === 'WK' || p.role === 'AR'
+  );
+  const bowlers = sorted.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  const wkCount = squad.filter((p) => p.role === 'WK').length;
+  const arCount = squad.filter((p) => p.role === 'AR').length;
+  const overseasCount = squad.filter((p) => p.isOverseas).length;
+
+  const spinCount = bowlers.filter((p) => isSpinPlayer(p)).length;
+  const paceCount = bowlers.length - spinCount;
+
+  // 1. Batting Power (0 - 100)
+  const top6BatAvg =
+    batters.slice(0, 6).reduce((s, p) => s + p.rating, 0) /
+    Math.max(1, Math.min(6, batters.length));
+  const batDepthScore = Math.min(10, batters.length * 1.3);
+  const batScore = batters.length === 0 ? 40 : top6BatAvg * 0.9 + batDepthScore;
+
+  // 2. Bowling Attack (0 - 100)
+  const top5BowlAvg =
+    bowlers.slice(0, 5).reduce((s, p) => s + p.rating, 0) /
+    Math.max(1, Math.min(5, bowlers.length));
+  const varietyBonus = (paceCount >= 2 ? 5 : paceCount * 2) + (spinCount >= 2 ? 5 : spinCount * 2);
+  const bowlScore = bowlers.length === 0 ? 40 : top5BowlAvg * 0.9 + varietyBonus;
+
+  // 3. All-Round Balance (0 - 100)
+  let balanceScore = 52;
+  if (wkCount >= 1) balanceScore += 12;
+  if (batters.length >= 5) balanceScore += 10;
+  if (arCount >= 2) balanceScore += 12;
+  if (bowlers.length >= 5) balanceScore += 10;
+  if (overseasCount >= 4 && overseasCount <= 8) balanceScore += 4;
+
+  // 4. Bench Depth (0 - 100)
+  const benchExtra = Math.max(0, squad.length - 12);
+  const benchScore = Math.min(96, 54 + benchExtra * 7);
+
+  // Overall Rating (0 - 100)
+  const battingDepthPts = Math.min(10, batters.length * 1.4);
+  const bowlingVarietyPts = Math.min(10, paceCount * 2 + spinCount * 2);
+  const overseasUtilPts =
+    overseasCount >= 4 && overseasCount <= 8
+      ? 7
+      : Math.min(6, overseasCount * 1.5);
+  const purseEffPts = Math.min(8, 3 + Math.max(0, Math.min(5, remainingPurse * 0.2)));
+
+  const rawOverall =
+    top12Avg * 0.65 +
+    battingDepthPts +
+    bowlingVarietyPts +
+    overseasUtilPts +
+    purseEffPts;
+
+  const overallRating = Math.min(99, Math.max(0, roundCr(rawOverall)));
+
+  // Best Value Steal (highest OVR-to-price ratio)
+  let bestSteal: SquadReportCard['bestValueSteal'] = null;
+  let bestRatio = -1;
+  for (const p of squad) {
+    const ratio = roundCr(p.rating / Math.max(0.25, p.boughtFor));
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      bestSteal = {
+        name: p.name,
+        role: p.role,
+        rating: p.rating,
+        boughtFor: p.boughtFor,
+        ratio,
+      };
+    }
+  }
+
+  // Biggest Overpay (highest price relative to OVR)
+  let biggestOverpay: SquadReportCard['biggestOverpay'] = null;
+  let worstScore = -1;
+  for (const p of squad) {
+    const expectedPrice = Math.max(1, (p.rating - 72) * 0.65);
+    const overpayRatio = p.boughtFor / expectedPrice;
+    if (overpayRatio > worstScore || (overpayRatio === worstScore && p.boughtFor > (biggestOverpay?.boughtFor ?? 0))) {
+      worstScore = overpayRatio;
+      biggestOverpay = {
+        name: p.name,
+        role: p.role,
+        rating: p.rating,
+        boughtFor: p.boughtFor,
+      };
+    }
+  }
+
+  return {
+    overallRating,
+    grades: {
+      battingPower: scoreToGrade(batScore),
+      bowlingAttack: scoreToGrade(bowlScore),
+      allRoundBalance: scoreToGrade(balanceScore),
+      benchDepth: scoreToGrade(benchScore),
+    },
+    paceCount,
+    spinCount,
+    overseasCount,
+    bestValueSteal: bestSteal,
+    biggestOverpay,
+  };
+}
